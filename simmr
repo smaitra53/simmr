@@ -1,0 +1,80 @@
+#!/usr/bin/python3
+
+import gi
+import re
+import subprocess
+
+gi.require_version("Gtk", "4.0")
+from gi.repository import GLib, Gtk
+
+
+class simmrApp(Gtk.Application):
+    def __init__(self):
+        super().__init__(application_id="io.github.smaitra53.simmr")
+        GLib.set_application_name("Display Brightness")
+        GLib.set_prgname("display-brightness")
+
+    def do_activate(self):
+        window = Gtk.ApplicationWindow(application=self, title="Display Brightness")
+        window.set_default_size(600, 100)
+
+        box = Gtk.Box(
+            orientation=Gtk.Orientation.HORIZONTAL,
+            spacing=10
+        )
+        temp = subprocess.run(
+                            ["brightnessctl", "-d", "intel_backlight", "m"],
+                            capture_output=True,
+                            text=True
+               ).stdout
+        max_brightness = int(temp)
+
+        temp = subprocess.run(
+                            ["brightnessctl", "-d", "intel_backlight", "g"],
+                            capture_output=True,
+                            text=True
+               ).stdout
+        current_value = int(temp)
+
+        def apply_brightness(button):
+            value = value_input.get_value_as_int()
+            subprocess.run(["brightnessctl", "-q", "-d", "intel_backlight", "s", str(value)])
+
+        def slider_changed(scale):
+            value = round(scale.get_value())
+            if value_input.get_value_as_int() != value:
+                value_input.set_value(value)
+
+        def value_input_changed(spinbutton):
+            value = spinbutton.get_value_as_int()
+            if round(slider.get_value()) != value:
+                slider.set_value(value)
+ 
+        value_input = Gtk.SpinButton.new_with_range(1, max_brightness, 1)
+        value_input.set_digits(0)
+        value_input.set_value(current_value)
+        value_input.connect("value-changed", value_input_changed)
+
+        slider = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 1, max_brightness, 10)
+        slider.set_value(current_value)
+        slider.connect("value-changed", slider_changed)
+        
+        apply_button = Gtk.Button(label="Apply")
+        apply_button.connect("clicked", apply_brightness)
+
+        box.append(slider)
+        box.append(value_input)
+        box.append(apply_button)
+        
+        box.set_margin_start(20)
+        box.set_margin_end(20)
+        box.set_margin_top(20)
+        box.set_margin_bottom(20)
+        slider.set_hexpand(True)
+
+        window.set_child(box)
+        window.present()
+
+
+app = simmrApp()
+app.run()

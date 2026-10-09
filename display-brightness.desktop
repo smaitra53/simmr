@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=Display Brightness
+Exec=simmr
+Icon=display-brightness
+Type=Application
+Terminal=false
+Categories=Utility;
+StartupWMClass=display-brightness
+
