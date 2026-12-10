@@ -1,80 +1,202 @@
 #!/usr/bin/python3
 
-import gi
+import ctypes
 import re
 import subprocess
+import sys
+
+import gi
 
 gi.require_version("Gtk", "4.0")
 from gi.repository import GLib, Gtk
 
 
-class simmrApp(Gtk.Application):
+BACKLIGHT_DEVICE = "intel_backlight"
+TOUCH_DEVICE = "ELAN902C:00 04F3:2AC3"
+
+
+def brightnessctl(*args):
+    """Run brightnessctl on the backlight and return its output, or None on failure."""
+    try:
+        result = subprocess.run(
+            ["brightnessctl", "-d", BACKLIGHT_DEVICE, *args],
+            capture_output=True,
+            text=True
+        )
+    except FileNotFoundError:
+        return None
+    if result.returncode != 0:
+        return None
+    return result.stdout
+
+
+def read_brightness():
+    """Return (max, current) brightness, or None if it can't be read."""
+    try:
+        return int(brightnessctl("m")), int(brightnessctl("g"))
+    except (TypeError, ValueError):
+        return None
+
+
+def touch_enabled():
+    """Return True/False for the touchscreen's state, or None if it can't be read."""
+    try:
+        out = subprocess.run(
+            ["xinput", "list-props", TOUCH_DEVICE],
+            capture_output=True,
+            text=True
+        ).stdout
+    except FileNotFoundError:
+        return None
+    match = re.search(r"Device Enabled \(\d+\):\s*(\d)", out)
+    if match is None:
+        return None
+    return match.group(1) == "1"
+
+
+def nudge_pointer():
+    """Move the pointer 1px and back through XTEST.
+
+    After a touchscreen is re-enabled, X treats it as the last-used pointer
+    device and the cursor stays hidden (as it would after a tap). A synthetic
+    mouse motion makes a regular pointer the last-used device again, so the
+    cursor reappears without having to Alt+Tab.
+    """
+    try:
+        xlib = ctypes.CDLL("libX11.so.6")
+        xtst = ctypes.CDLL("libXtst.so.6")
+    except OSError:
+        return False
+    xlib.XOpenDisplay.argtypes = [ctypes.c_char_p]
+    xlib.XOpenDisplay.restype = ctypes.c_void_p
+    xlib.XFlush.argtypes = [ctypes.c_void_p]
+    xlib.XCloseDisplay.argtypes = [ctypes.c_void_p]
+    xtst.XTestFakeRelativeMotionEvent.argtypes = [
+        ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_ulong
+    ]
+    display = xlib.XOpenDisplay(None)
+    if not display:
+        return False
+    xtst.XTestFakeRelativeMotionEvent(display, 1, 0, 0)
+    xtst.XTestFakeRelativeMotionEvent(display, -1, 0, 0)
+    xlib.XFlush(display)
+    xlib.XCloseDisplay(display)
+    return False  # run once when used as a GLib timeout callback
+
+
+class SimmrWindow(Gtk.ApplicationWindow):
+    def __init__(self, app):
+        super().__init__(application=app, title="Display Brightness")
+        self.set_default_size(600, 100)
+
+        layout = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL,
+            spacing=10
+        )
+        layout.set_margin_start(20)
+        layout.set_margin_end(20)
+        layout.set_margin_top(20)
+        layout.set_margin_bottom(20)
+
+        self.build_brightness_controls(layout)
+        self.build_touch_button(layout)
+
+        self.set_child(layout)
+
+    # Brightness
+
+    def build_brightness_controls(self, layout):
+        brightness = read_brightness()
+        # Placeholder range keeps the widgets valid when brightness can't be read
+        max_brightness, current_value = brightness or (100, 100)
+
+        self.slider = Gtk.Scale.new_with_range(
+            Gtk.Orientation.HORIZONTAL, 1, max_brightness, 10
+        )
+        self.slider.set_value(current_value)
+        self.slider.set_hexpand(True)
+        self.slider.connect("value-changed", self.on_slider_changed)
+
+        self.value_input = Gtk.SpinButton.new_with_range(1, max_brightness, 1)
+        self.value_input.set_digits(0)
+        self.value_input.set_value(current_value)
+        self.value_input.connect("value-changed", self.on_value_input_changed)
+
+        apply_button = Gtk.Button(label="Apply")
+        apply_button.connect("clicked", self.on_apply_clicked)
+
+        row = Gtk.Box(
+            orientation=Gtk.Orientation.HORIZONTAL,
+            spacing=10
+        )
+        row.append(self.slider)
+        row.append(self.value_input)
+        row.append(apply_button)
+        layout.append(row)
+
+        if brightness is None:
+            row.set_sensitive(False)
+            message = Gtk.Label(
+                label=f"Brightness unavailable: brightnessctl could not read "
+                      f"\"{BACKLIGHT_DEVICE}\"."
+            )
+            message.set_halign(Gtk.Align.START)
+            layout.append(message)
+
+    def on_slider_changed(self, scale):
+        value = round(scale.get_value())
+        if self.value_input.get_value_as_int() != value:
+            self.value_input.set_value(value)
+
+    def on_value_input_changed(self, spinbutton):
+        value = spinbutton.get_value_as_int()
+        if round(self.slider.get_value()) != value:
+            self.slider.set_value(value)
+
+    def on_apply_clicked(self, button):
+        brightnessctl("-q", "s", str(self.value_input.get_value_as_int()))
+
+    # Touch input
+
+    def build_touch_button(self, layout):
+        self.touch_button = Gtk.Button()
+        self.touch_button.set_halign(Gtk.Align.START)
+        self.touch_button.connect("clicked", self.on_touch_clicked)
+        self.update_touch_button()
+        layout.append(self.touch_button)
+
+    def update_touch_button(self):
+        state = touch_enabled()
+        if state is None:
+            self.touch_button.set_label("Touch Input Unavailable")
+            self.touch_button.set_sensitive(False)
+        else:
+            self.touch_button.set_label(
+                "Disable Touch Input" if state else "Enable Touch Input"
+            )
+            self.touch_button.set_sensitive(True)
+
+    def on_touch_clicked(self, button):
+        state = touch_enabled()
+        if state is not None:
+            subprocess.run(["xinput", "disable" if state else "enable", TOUCH_DEVICE])
+            if not state:
+                # Give the window manager a moment to see the device come back
+                GLib.timeout_add(200, nudge_pointer)
+        self.update_touch_button()
+
+
+class SimmrApp(Gtk.Application):
     def __init__(self):
         super().__init__(application_id="io.github.smaitra53.simmr")
         GLib.set_application_name("Display Brightness")
         GLib.set_prgname("display-brightness")
 
     def do_activate(self):
-        window = Gtk.ApplicationWindow(application=self, title="Display Brightness")
-        window.set_default_size(600, 100)
-
-        box = Gtk.Box(
-            orientation=Gtk.Orientation.HORIZONTAL,
-            spacing=10
-        )
-        temp = subprocess.run(
-                            ["brightnessctl", "-d", "intel_backlight", "m"],
-                            capture_output=True,
-                            text=True
-               ).stdout
-        max_brightness = int(temp)
-
-        temp = subprocess.run(
-                            ["brightnessctl", "-d", "intel_backlight", "g"],
-                            capture_output=True,
-                            text=True
-               ).stdout
-        current_value = int(temp)
-
-        def apply_brightness(button):
-            value = value_input.get_value_as_int()
-            subprocess.run(["brightnessctl", "-q", "-d", "intel_backlight", "s", str(value)])
-
-        def slider_changed(scale):
-            value = round(scale.get_value())
-            if value_input.get_value_as_int() != value:
-                value_input.set_value(value)
-
-        def value_input_changed(spinbutton):
-            value = spinbutton.get_value_as_int()
-            if round(slider.get_value()) != value:
-                slider.set_value(value)
- 
-        value_input = Gtk.SpinButton.new_with_range(1, max_brightness, 1)
-        value_input.set_digits(0)
-        value_input.set_value(current_value)
-        value_input.connect("value-changed", value_input_changed)
-
-        slider = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 1, max_brightness, 10)
-        slider.set_value(current_value)
-        slider.connect("value-changed", slider_changed)
-        
-        apply_button = Gtk.Button(label="Apply")
-        apply_button.connect("clicked", apply_brightness)
-
-        box.append(slider)
-        box.append(value_input)
-        box.append(apply_button)
-        
-        box.set_margin_start(20)
-        box.set_margin_end(20)
-        box.set_margin_top(20)
-        box.set_margin_bottom(20)
-        slider.set_hexpand(True)
-
-        window.set_child(box)
+        # Reuse the open window when the app is launched a second time
+        window = self.get_active_window() or SimmrWindow(self)
         window.present()
 
 
-app = simmrApp()
-app.run()
+if __name__ == "__main__":
+    sys.exit(SimmrApp().run(sys.argv))
