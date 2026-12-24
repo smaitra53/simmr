@@ -13,6 +13,8 @@ from gi.repository import GLib, Gtk
 
 BACKLIGHT_DEVICE = "intel_backlight"
 TOUCH_DEVICE = "ELAN902C:00 04F3:2AC3"
+DIMMER_ON_BRIGHTNESS = 1
+DIMMER_OFF_BRIGHTNESS = 128
 
 
 def brightnessctl(*args):
@@ -30,10 +32,10 @@ def brightnessctl(*args):
     return result.stdout
 
 
-def read_brightness():
-    """Return (max, current) brightness, or None if it can't be read."""
+def dimmer_enabled():
+    """Return True/False for the dimmer's state, or None if it can't be read."""
     try:
-        return int(brightnessctl("m")), int(brightnessctl("g"))
+        return int(brightnessctl("g")) <= DIMMER_ON_BRIGHTNESS
     except (TypeError, ValueError):
         return None
 
@@ -87,74 +89,48 @@ def nudge_pointer():
 class SimmrWindow(Gtk.ApplicationWindow):
     def __init__(self, app):
         super().__init__(application=app, title="Display Brightness")
-        self.set_default_size(600, 100)
 
         layout = Gtk.Box(
-            orientation=Gtk.Orientation.VERTICAL,
+            orientation=Gtk.Orientation.HORIZONTAL,
             spacing=10
         )
+        layout.set_valign(Gtk.Align.START)
         layout.set_margin_start(20)
         layout.set_margin_end(20)
         layout.set_margin_top(20)
         layout.set_margin_bottom(20)
 
-        self.build_brightness_controls(layout)
+        self.build_dimmer_button(layout)
         self.build_touch_button(layout)
 
         self.set_child(layout)
 
-    # Brightness
+    # Dimmer
 
-    def build_brightness_controls(self, layout):
-        brightness = read_brightness()
-        # Placeholder range keeps the widgets valid when brightness can't be read
-        max_brightness, current_value = brightness or (100, 100)
+    def build_dimmer_button(self, layout):
+        self.dimmer_button = Gtk.Button()
+        self.dimmer_button.set_halign(Gtk.Align.START)
+        self.dimmer_button.connect("clicked", self.on_dimmer_clicked)
+        self.update_dimmer_button()
+        layout.append(self.dimmer_button)
 
-        self.slider = Gtk.Scale.new_with_range(
-            Gtk.Orientation.HORIZONTAL, 1, max_brightness, 10
-        )
-        self.slider.set_value(current_value)
-        self.slider.set_hexpand(True)
-        self.slider.connect("value-changed", self.on_slider_changed)
-
-        self.value_input = Gtk.SpinButton.new_with_range(1, max_brightness, 1)
-        self.value_input.set_digits(0)
-        self.value_input.set_value(current_value)
-        self.value_input.connect("value-changed", self.on_value_input_changed)
-
-        apply_button = Gtk.Button(label="Apply")
-        apply_button.connect("clicked", self.on_apply_clicked)
-
-        row = Gtk.Box(
-            orientation=Gtk.Orientation.HORIZONTAL,
-            spacing=10
-        )
-        row.append(self.slider)
-        row.append(self.value_input)
-        row.append(apply_button)
-        layout.append(row)
-
-        if brightness is None:
-            row.set_sensitive(False)
-            message = Gtk.Label(
-                label=f"Brightness unavailable: brightnessctl could not read "
-                      f"\"{BACKLIGHT_DEVICE}\"."
+    def update_dimmer_button(self):
+        state = dimmer_enabled()
+        if state is None:
+            self.dimmer_button.set_label("Dimmer Unavailable")
+            self.dimmer_button.set_sensitive(False)
+        else:
+            self.dimmer_button.set_label(
+                "Disable Dimmer" if state else "Enable Dimmer"
             )
-            message.set_halign(Gtk.Align.START)
-            layout.append(message)
+            self.dimmer_button.set_sensitive(True)
 
-    def on_slider_changed(self, scale):
-        value = round(scale.get_value())
-        if self.value_input.get_value_as_int() != value:
-            self.value_input.set_value(value)
-
-    def on_value_input_changed(self, spinbutton):
-        value = spinbutton.get_value_as_int()
-        if round(self.slider.get_value()) != value:
-            self.slider.set_value(value)
-
-    def on_apply_clicked(self, button):
-        brightnessctl("-q", "s", str(self.value_input.get_value_as_int()))
+    def on_dimmer_clicked(self, button):
+        state = dimmer_enabled()
+        if state is not None:
+            value = DIMMER_OFF_BRIGHTNESS if state else DIMMER_ON_BRIGHTNESS
+            brightnessctl("-q", "s", str(value))
+        self.update_dimmer_button()
 
     # Touch input
 

@@ -1,12 +1,10 @@
 # simmr
 
-A simple GTK frontend for controlling display brightness and enabling/disabling display touch input
+A simple GTK frontend for enabling/disabling a display dimmer and display touch input
 
 ## Features
 
-- Adjust display brightness from a graphical interface
-
-- Displays the current brightness level
+- Toggle the display dimmer on or off
 
 - Toggle the display's touch input on or off
 
@@ -83,11 +81,11 @@ rm ~/.local/share/applications/display-brightness.desktop
 
 ## Usage
 
-**Note:** The app runs from the installed copy at `~/.local/bin/simmr`. When changing `BACKLIGHT_DEVICE` or `TOUCH_DEVICE` below, edit that file, or edit `simmr` in the repository and copy it to `~/.local/bin` again.
+**Note:** The app runs from the installed copy at `~/.local/bin/simmr`. When changing any of the settings below, edit that file, or edit `simmr` in the repository and copy it to `~/.local/bin` again.
 
-Launch the application and adjust the brightness slider (spin button for granular control) to the desired level.
+Click **Enable Dimmer** / **Disable Dimmer** to turn the dimmer on or off. The button shows what the next click will do. If the brightness can't be read, it shows **Dimmer Unavailable**.
 
-Click **Apply** to send the new brightness value to the display. If the brightness can't be read, the slider is greyed out and a message below it explains why.
+Enabling the dimmer sets the brightness to 1, and disabling it sets the brightness to 128. To use different levels, change `DIMMER_ON_BRIGHTNESS` and `DIMMER_OFF_BRIGHTNESS` at the top of `simmr`.
 
 The backlight device is set by `BACKLIGHT_DEVICE` at the top of `simmr` (default `intel_backlight`). If your display uses a different backlight, list the available devices with:
 
@@ -97,7 +95,7 @@ brightnessctl -l
 
 and replace the value of `BACKLIGHT_DEVICE` with the name of the device in the `backlight` class.
 
-Click **Disable Touch Input** / **Enable Touch Input** below the slider to turn the display's touchscreen off or on. The button shows what the next click will do. If the touchscreen can't be found, it shows **Touch Input Unavailable**.
+Click **Disable Touch Input** / **Enable Touch Input** to turn the display's touchscreen off or on. The button shows what the next click will do. If the touchscreen can't be found, it shows **Touch Input Unavailable**.
 
 The touchscreen device is set by `TOUCH_DEVICE` at the top of `simmr`. To use a different touchscreen, find its name with:
 
